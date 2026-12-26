@@ -40,7 +40,7 @@ const IMAGE_HEADERS = {
 };
 const IMAGE_HOST_SUFFIXES = [
   '.tiktokcdn.com', '.tiktokcdn-us.com', '.tiktokcdn-eu.com',
-  '.tiktokv.com', '.ibytedtos.com', '.byteicdn.com', '.muscdn.com',
+  '.tiktokv.com', '.ibytedtos.com', '.ibyteimg.com', '.byteicdn.com', '.muscdn.com',
 ];
 
 const chrome = new ChromeManager({ port: CHROME_PORT });

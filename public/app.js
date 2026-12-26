@@ -16,6 +16,7 @@
     errorMode: null,
     sort: 'newest',
     filter: '',
+    cartOnly: false,      // filter khusus video yang punya Keranjang Kuning (TikTok Shop)
     activeId: null,
   };
 
@@ -72,6 +73,21 @@
   const imgProxy = (u) => (u ? `/api/image?url=${encodeURIComponent(u)}` : '');
   const coverUrl = (v) => imgProxy(v.cover || v.dynamic_cover || '');
   const hasVideoSource = (v) => (Array.isArray(v.sources) && v.sources.length > 0) || (Array.isArray(v.fallback_urls) && v.fallback_urls.length > 0);
+  const cartItems = (v) => (Array.isArray(v?.product_anchors) ? v.product_anchors : []);
+  const hasCart = (v) => cartItems(v).length > 0;
+  const cartCount = (videos) => videos.reduce((n, v) => n + (hasCart(v) ? 1 : 0), 0);
+
+  function safeExternalUrl(u) {
+    const s = String(u || '').trim();
+    return /^https?:\/\//i.test(s) ? s : '';
+  }
+
+  function fmtPrice(price, currency) {
+    const n = Number(price);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    if (!currency || currency === 'IDR') return `Rp${fmtFull(n)}`;
+    return `${currency} ${fmtFull(n)}`;
+  }
 
   function extractUsername(input) {
     let s = String(input || '').trim();
@@ -328,11 +344,13 @@
 
   // ------------------------------------------------------------ templates: grid + footer
   function gridSectionHtml(keyword) {
+    const cartTotal = cartCount(currentVideos());
     return `
       <section class="videos-section fade-in">
         <div class="toolbar">
           <h2>${keyword ? 'Video ditemukan' : 'Video'} <span class="count" id="video-count">0</span></h2>
           <div class="toolbar-controls">
+            ${cartTotal > 0 ? `<button id="cart-filter" class="cart-toggle ${state.cartOnly ? 'active' : ''}" type="button" aria-pressed="${state.cartOnly ? 'true' : 'false'}" title="Tampilkan hanya video yang punya Keranjang Kuning (produk TikTok Shop)"><span aria-hidden="true">🛒</span> Keranjang kuning <span class="cart-toggle-count">${cartTotal}</span></button>` : ''}
             <input id="filter-input" class="input" type="search" placeholder="Filter caption / hashtag…" value="${esc(state.filter)}" aria-label="Filter video" />
             <select id="sort-select" class="select" aria-label="Urutkan video">
               ${keyword ? `<option value="relevance" ${state.sort === 'relevance' ? 'selected' : ''}>Paling relevan</option>` : ''}
@@ -361,16 +379,25 @@
     const isKw = state.viewMode === 'keyword';
     const owner = ownerOf(v);
     const pinned = v.is_pinned ? '<span class="badge-pos top-left pink">📌 Disematkan</span>' : '';
+    const prods = cartItems(v);
+    const cartChip = prods.length
+      ? `<span class="cart-cover-chip" title="Keranjang Kuning: ${esc(prods.map((x) => x.title).filter(Boolean).join(' · ') || 'produk TikTok Shop')}">🛒</span>`
+      : '';
+    const cartBadge = prods.length
+      ? `<div class="cart-badge" title="Keranjang Kuning TikTok Shop"><span class="cart-ico" aria-hidden="true">🛒</span><span class="cart-text">${esc(prods[0].title || 'Produk TikTok Shop')}</span>${prods.length > 1 ? `<span class="cart-more">+${prods.length - 1}</span>` : ''}</div>`
+      : '';
     return `
-      <article class="video-card">
+      <article class="video-card${prods.length ? ' has-cart' : ''}">
         <button class="cover-btn" type="button" data-action="open-video" data-id="${esc(v.id)}" aria-label="Lihat detail video">
           ${cover ? `<img class="cover" src="${esc(cover)}" alt="" loading="lazy" />` : '<div class="cover placeholder" aria-hidden="true">🎬</div>'}
           ${pinned}
           <span class="badge-pos top-right">${esc(fmtDur(v.duration))}</span>
           <span class="cover-stats">▶ ${esc(fmtCompact(v.stats?.plays))}</span>
+          ${cartChip}
         </button>
         <div class="card-body">
           ${isKw && owner ? `<div class="card-author" title="@${esc(owner)}">@${esc(owner)}</div>` : ''}
+          ${cartBadge}
           <p class="caption" title="${esc(v.desc)}">${esc(v.desc || '(tanpa caption)')}</p>
           <div class="card-meta">
             <span title="${fmtFull(v.stats?.plays)} pemutaran">▶ ${esc(fmtCompact(v.stats?.plays))}</span>
@@ -423,8 +450,15 @@
   function bindGridControls() {
     const filter = $('#filter-input');
     const sort = $('#sort-select');
+    const cartBtn = $('#cart-filter');
     if (filter) filter.addEventListener('input', () => { state.filter = filter.value; renderGrid(); });
     if (sort) sort.addEventListener('change', () => { state.sort = sort.value; renderGrid(); });
+    if (cartBtn) cartBtn.addEventListener('click', () => {
+      state.cartOnly = !state.cartOnly;
+      cartBtn.classList.toggle('active', state.cartOnly);
+      cartBtn.setAttribute('aria-pressed', state.cartOnly ? 'true' : 'false');
+      renderGrid();
+    });
   }
 
   function getVisibleVideos() {
@@ -435,9 +469,11 @@
       if ((v.desc || '').toLowerCase().includes(q)) return true;
       if ((v.hashtags || []).some((h) => (`#${h}`).toLowerCase().includes(q))) return true;
       if ((v.product_hashtags || []).some((h) => (`#${h}`).toLowerCase().includes(q))) return true;
+      if (cartItems(v).some((p) => String(p.title || '').toLowerCase().includes(q))) return true;
       if (isKw && (`@${v.author?.username || ''}`).toLowerCase().includes(q)) return true;
       return false;
     });
+    if (state.cartOnly) list = list.filter(hasCart);
     const sorters = {
       relevance: () => 0,
       newest: (a, b) => b.create_time - a.create_time,
@@ -455,7 +491,11 @@
     const count = $('#video-count');
     if (count) count.textContent = String(list.length);
     if (!list.length) {
-      grid.innerHTML = `<div class="grid-empty">Tidak ada video yang cocok dengan filter “${esc(state.filter)}”.</div>`;
+      const qLabel = state.filter.trim();
+      const msg = qLabel
+        ? `Tidak ada video${state.cartOnly ? ' Keranjang Kuning' : ''} yang cocok dengan filter “${esc(state.filter)}”.`
+        : (state.cartOnly ? 'Tidak ada video dengan Keranjang Kuning di data ini.' : 'Tidak ada video yang cocok dengan filter.');
+      grid.innerHTML = `<div class="grid-empty">${msg}</div>`;
       return;
     }
     grid.innerHTML = list.map(videoCardHtml).join('');
@@ -501,6 +541,36 @@
         }).join('')}
       </div>` : '';
 
+    const products = cartItems(v);
+    const shopHtml = products.length > 0 ? `
+      <div class="shop-box">
+        <div class="shop-head">
+          <span class="shop-ico" aria-hidden="true">🛒</span>
+          <span class="shop-heading">Keranjang Kuning</span>
+          <span class="shop-sub">TikTok Shop</span>
+          <span class="shop-count">${products.length} produk</span>
+        </div>
+        <div class="shop-list">
+          ${products.map((pr) => {
+            const href = safeExternalUrl(pr.url);
+            const price = fmtPrice(pr.price, pr.currency);
+            const meta = [price, pr.category, pr.skus ? `${pr.skus} SKU` : '', pr.id ? `ID ${pr.id}` : ''].filter(Boolean).join(' · ');
+            const tag = href ? 'a' : 'div';
+            const attrs = href ? ` href="${esc(href)}" target="_blank" rel="noopener noreferrer"` : '';
+            return `
+              <${tag} class="shop-item"${attrs} title="${href ? 'Buka produk di TikTok Shop' : esc(pr.title || 'Produk TikTok Shop')}">
+                ${pr.cover ? `<img class="shop-thumb" src="${esc(imgProxy(pr.cover))}" alt="" loading="lazy" />` : '<span class="shop-thumb placeholder" aria-hidden="true">🛒</span>'}
+                <span class="shop-info">
+                  <span class="shop-title">${esc(pr.title || 'Produk TikTok Shop')}</span>
+                  ${meta ? `<span class="shop-meta">${esc(meta)}</span>` : ''}
+                </span>
+                ${href ? '<span class="shop-open">Buka ↗</span>' : ''}
+              </${tag}>`;
+          }).join('')}
+        </div>
+        <p class="shop-note">Produk dari tautan Keranjang Kuning (TikTok Shop) yang dipasang pembuat video. Harga bisa tidak disertakan TikTok untuk pengunjung yang belum login — cek harga di halaman produk.</p>
+      </div>` : '';
+
     const mediaHtml = canVideo
       ? `<video controls playsinline preload="none" poster="${esc(cover)}" src="${esc(inlineSrc)}"></video>
          <p class="media-note">Jika video tidak bisa diputar di browser (codec HEVC), gunakan tombol Download di samping. MP3 diekstrak dari video ini.</p>`
@@ -528,6 +598,7 @@
               ${v.is_pinned ? '<span class="badge pink">📌 Disematkan</span>' : ''}
               ${v.is_ad ? '<span class="badge warn">Iklan</span>' : ''}
               ${v.is_aigc ? '<span class="badge">AI generated</span>' : ''}
+              ${products.length ? '<span class="badge cart">🛒 Keranjang Kuning</span>' : ''}
               <span class="detail-time">${esc(fmtWIB(v.create_time_wib))}${relTime(v.create_time) ? ` <span class="rel">· ${esc(relTime(v.create_time))}</span>` : ''}</span>
             </div>
             <p class="detail-caption">${esc(v.desc || '(tanpa caption)')}</p>
@@ -539,6 +610,7 @@
                   <div class="l">${lbl}</div>
                 </div>`).join('')}
             </div>
+            ${shopHtml}
             <dl class="spec-list">
               <dt>Video ID</dt><dd>${esc(v.id)}</dd>
               ${v.duration != null ? `<dt>Durasi</dt><dd>${esc(fmtDur(v.duration))} (${esc(v.duration)} detik)</dd>` : ''}
@@ -755,6 +827,7 @@
     state.errorMode = null;
     state.data = null;
     state.filter = '';
+    state.cartOnly = false;
     state.sort = 'newest';
     state.activeId = null;
     closeModal();
@@ -802,6 +875,7 @@
     state.errorMode = null;
     state.search = null;
     state.filter = '';
+    state.cartOnly = false;
     state.sort = 'relevance';
     state.activeId = null;
     closeModal();
@@ -842,6 +916,7 @@
     state.errorMode = null;
     state.activeId = null;
     state.filter = '';
+    state.cartOnly = false;
     closeModal();
     let hash = '';
     if (mode === 'keyword' && state.search) {
@@ -913,6 +988,7 @@
       state.loading = false;
       state.activeId = null;
       state.filter = '';
+      state.cartOnly = false;
       state.sort = 'newest';
       searchInput.value = '';
       closeModal();

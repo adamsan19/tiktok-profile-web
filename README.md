@@ -1,6 +1,6 @@
 # TikTok Profile Explorer
 
-Web app lokal untuk **mencari profil atau video TikTok lewat kata kunci, melihat detail video, dan mengunduh video/MP3/cover** — dibangun dengan Node.js + Chrome headless (CDP) dan **tanpa dependensi npm**, tanpa API key, tanpa login.
+Web app lokal untuk **mencari profil atau video TikTok lewat kata kunci, melihat detail video (termasuk Keranjang Kuning/TikTok Shop), dan mengunduh video/MP3/cover** — dibangun dengan Node.js + Chrome headless (CDP) dan **tanpa dependensi npm**, tanpa API key, tanpa login.
 
 ```
 ┌─────────────────────┐      ┌──────────────────────────┐      ┌─────────────────────┐
@@ -17,6 +17,7 @@ Web app lokal untuk **mencari profil atau video TikTok lewat kata kunci, melihat
 - **Daftar video** — grid cover 9:16 dengan durasi, jumlah pemutaran, suka, komentar, waktu relatif, badge "Disematkan"; bisa **filter caption/hashtag/author** dan **urutkan** (paling relevan, terbaru, pemutaran, suka, komentar terbanyak).
 - **Detail video** — preview video (jika codec didukung browser), caption lengkap, hashtag (klik untuk filter), mention, 6 statistik (pemutaran, suka, komentar, bagikan, simpan, repost), ID video, durasi, resolusi, musik, waktu upload WIB.
 - **Download** — pilih kualitas/resolusi lalu unduh **video MP4** (default bitrate tertinggi), **audio MP3 (192 kbps, hasil ekstraksi ffmpeg)**, **cover JPG**, atau **JSON** data video. Bisa juga **salin JSON** ke clipboard.
+- **Keranjang Kuning (TikTok Shop)** — video yang punya anchor produk TikTok Shop diberi ikon 🛒 di pojok cover dan badge judul produk; tombol **🛒 Keranjang kuning (N)** di toolbar menyaring hanya video yang punya produk; modal detail menampilkan kotak **Keranjang Kuning** berisi thumbnail, judul, kategori, jumlah SKU, ID produk, dan tombol **Buka ↗** ke halaman produk (mis. `shop-id.tokopedia.com/pdp/...`). Harga ditampilkan hanya jika TikTok menyertakannya (sering `0` untuk pengunjung tanpa login).
 - **Link download langsung** — di detail video ada kotak **Link download langsung** berisi URL MP3 dan MP4 (bisa disalin / ditempel ke browser atau IDM).
 - **Berbagi link** — URL memakai hash (`#/u/username`, `#/u/username/v/videoId`, `#/s/kata%20kunci`, `#/s/kata%20kunci/v/videoId`) sehingga halaman detail bisa dibuka langsung / di-refresh.
 - **Responsif** — nyaman di desktop maupun ponsel.
@@ -98,6 +99,8 @@ Semua endpoint `GET`, mengembalikan JSON (kecuali unduhan/file).
 | `GET /api/image?url=<https-url-tiktokcdn>` | Proxy gambar (avatar/cover) dari host CDN TikTok yang diizinkan |
 
 > Untuk video hasil pencarian kata kunci, `username` opsional (boleh diisi username author). Setelah sebuah video pernah muncul di hasil profil/pencarian, `/api/video` dan `/api/download` cukup memakai `id`.
+>
+> Setiap objek video punya field `product_anchors` (array; kosong bila tidak ada) berisi produk Keranjang Kuning: `{ id, title, cover, url, source, price, currency, skus, category, icon }`. Field ini tersedia dari data anchor TikTok Shop pada `item_list` profil; hasil pencarian kata kunci hanya memuatnya bila TikTok menyertakan anchor pada respons pencarian.
 
 Contoh:
 
@@ -129,7 +132,7 @@ tiktok-profile-web/
 
 ## Cara kerja
 
-1. **Capture** (`lib/tiktok.mjs`) — `ChromeManager` menjalankan Chrome `--headless=new` dengan profil sementara dan port CDP, lalu `captureProfile()` membuka tab baru, memasang user-agent desktop, menavigasi ke `https://www.tiktok.com/@<username>`, dan merekam semua respons `tiktok.com/api/*` lewat `Network.responseReceived`. Setelah `/api/post/item_list/` pertama masuk, halaman digulir 2× untuk memicu halaman video berikutnya. Semua item digabung (dedupe berdasarkan `id`), diurutkan berdasarkan `createTime` (karena video pinned bisa berada di urutan atas), lalu dinormalisasi (profil, statistik, hashtag, musik, daftar sumber video per resolusi/bitrate).
+1. **Capture** (`lib/tiktok.mjs`) — `ChromeManager` menjalankan Chrome `--headless=new` dengan profil sementara dan port CDP, lalu `captureProfile()` membuka tab baru, memasang user-agent desktop, menavigasi ke `https://www.tiktok.com/@<username>`, dan merekam semua respons `tiktok.com/api/*` lewat `Network.responseReceived`. Setelah `/api/post/item_list/` pertama masuk, halaman digulir 2× untuk memicu halaman video berikutnya. Semua item digabung (dedupe berdasarkan `id`), diurutkan berdasarkan `createTime` (karena video pinned bisa berada di urutan atas), lalu dinormalisasi (profil, statistik, hashtag, musik, daftar sumber video per resolusi/bitrate, serta `product_anchors` dari `item.anchors` tipe 35 → `extra` JSON ganda → objek produk TikTok Shop; ID produk diambil dari string wrapper agar tidak kehilangan presisi).
 2. **Server** (`server.mjs`) — menyimpan hasil capture di cache memori (5 menit), mengantrekan capture (satu Chrome, satu capture dalam satu waktu; permintaan identik yang bersamaan digabung), dan melayani API di atas.
 3. **Pencarian kata kunci** — `captureSearch()` membuka `https://www.tiktok.com/search?q=...` dan merekam `GET /api/search/general/full/`. Respons berisi `data[]` dengan `type: 1` (item video) dan `type: 4` (`user_list` akun terkait). Karena TikTok logged-out kadang membalas kosong pada percobaan pertama, server mengklik tombol "Coba lagi"/reload otomatis (maks. 3×) dan menunggu hasil berisi video.
 4. **Unduhan** — URL video TikTok menolak permintaan tanpa header yang tepat, jadi browser tidak bisa mengunduh langsung dari CDN. Tombol download meminta server lokal (`/api/download`), server mengambil file dengan `User-Agent` + `Referer: https://www.tiktok.com/`, mencoba URL dari kualitas terpilih lalu kualitas lain/fallback, dan mengirimkannya sebagai attachment dengan nama file `tiktok_<user>_<videoid>.mp4`. Buffer video disimpan sebentar di memori agar preview + download tidak mengambil dua kali. Untuk MP3, buffer video yang sama di-*pipe* ke `ffmpeg` (`-vn -c:a libmp3lame -b:a 192k -f mp3 pipe:1`) dan hasilnya di-cache di memori.
@@ -146,6 +149,8 @@ tiktok-profile-web/
 - **Video gagal diunduh (HTTP 502)** — URL video/CDN bisa kedaluwarsa atau berubah; klik **Muat ulang data** lalu coba lagi. Jika video adalah postingan foto, tidak ada sumber video (tombol MP4 dinonaktifkan, cover tetap bisa diunduh).
 - **Statistik berubah** — angka pemutaran/suka/komentar dan ketersediaan video berubah seiring waktu; data adalah snapshot saat `captured_at`.
 - **Port terpakai** — jalankan dengan `PORT` lain (mis. `8788`) atau `CHROME_PORT` lain untuk Chrome internal.
+- **Gambar produk Keranjang Kuning tidak muncul** — thumbnail produk memakai host `*.ibyteimg.com` yang sudah diizinkan di `/api/image`; URL gambar bertanda tangan TikTok bisa kedaluwarsa setelah beberapa jam, jadi muat ulang data.
+- **Harga produk tidak tampil / tertulis 0** — untuk pengunjung tanpa login TikTok sering mengirim `price: 0` pada anchor produk; app hanya menampilkan harga jika > 0, dan tombol **Buka ↗** mengarah ke halaman produk untuk melihat harga terkini.
 - **Gambar tidak muncul setelah beberapa jam** — URL gambar bertanda tangan TikTok kedaluwarsa; muat ulang data untuk mendapatkan URL baru.
 
 ## Catatan
