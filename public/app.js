@@ -3,10 +3,17 @@
   'use strict';
 
   const state = {
+    mode: 'profile',      // mode aktif di header: 'profile' | 'keyword'
+    viewMode: null,       // yang sedang tampil: 'profile' | 'keyword' | null
     username: '',
-    data: null,
+    keyword: '',
+    data: null,           // hasil /api/profile
+    search: null,         // hasil /api/search
     loading: false,
+    loadingMode: null,
+    loadingLabel: '',
     error: null,
+    errorMode: null,
     sort: 'newest',
     filter: '',
     activeId: null,
@@ -75,6 +82,12 @@
     return /^[A-Za-z0-9._]{2,24}$/.test(s) ? s : '';
   }
 
+  function normalizeKeywordClient(input) {
+    const s = String(input || '').replace(/\s+/g, ' ').trim();
+    if (s.length < 2) return '';
+    return s.slice(0, 80);
+  }
+
   function toast(msg, type = 'info') {
     const el = document.createElement('div');
     el.className = `toast ${type}`;
@@ -86,8 +99,37 @@
     }, 3800);
   }
 
-  // ------------------------------------------------------------ templates
-  function emptyHtml() {
+  function currentVideos() {
+    if (state.viewMode === 'keyword') return state.search?.videos || [];
+    if (state.viewMode === 'profile') return state.data?.videos || [];
+    return [];
+  }
+
+  function currentVideo(id) {
+    return currentVideos().find((x) => x.id === String(id));
+  }
+
+  function ownerOf(v) {
+    if (state.viewMode === 'keyword') return v.author?.username || '';
+    return v.author?.username || state.data?.profile?.username || state.username || '';
+  }
+
+  function directUrl(v, type, extra = {}) {
+    const params = new URLSearchParams({ id: String(v.id), type });
+    const owner = ownerOf(v);
+    if (owner) params.set('username', owner);
+    for (const [k, val] of Object.entries(extra)) {
+      if (val !== null && val !== undefined && val !== '') params.set(k, String(val));
+    }
+    return `/api/download?${params.toString()}`;
+  }
+
+  function absoluteUrl(path) {
+    return `${location.origin}${path}`;
+  }
+
+  // ------------------------------------------------------------ templates: states
+  function profileEmptyHtml() {
     return `
       <section class="empty fade-in">
         <div class="empty-badge" aria-hidden="true">🎵</div>
@@ -97,7 +139,7 @@
           <div class="step">
             <span class="step-num">1</span>
             <h3>Cari</h3>
-            <p>Ketik <b>@username</b> atau tempel URL profil, lalu tekan Cari. Pengambilan pertama bisa 10–30 detik.</p>
+            <p>Ketik <b>@username</b> atau tempel URL profil, lalu tekan Cari. Pengambilan pertama bisa 7–20 detik.</p>
           </div>
           <div class="step">
             <span class="step-num">2</span>
@@ -107,35 +149,77 @@
           <div class="step">
             <span class="step-num">3</span>
             <h3>Download</h3>
-            <p>Unduh video MP4 (pilih kualitas) beserta cover, atau salin datanya sebagai JSON.</p>
+            <p>Unduh video MP4, ekstrak audio jadi MP3, unduh cover, atau salin datanya sebagai JSON.</p>
+          </div>
+        </div>
+        <div class="examples">
+          <span>Contoh profil:</span>
+          <button class="chip" type="button" data-action="search-example" data-username="ootdshopnitiw">@ootdshopnitiw</button>
+          <button class="chip" type="button" data-action="search-example" data-username="tiktok">@tiktok</button>
+          <span style="margin-left:6px">Atau coba</span>
+          <button class="chip" type="button" data-action="switch-mode-example" data-mode="keyword">pencarian kata kunci →</button>
+        </div>
+        <p class="profile-meta" style="justify-content:center;margin-top:22px">Butuh Chrome/Edge + Node.js 22+ · MP3 butuh ffmpeg · tanpa dependensi npm</p>
+      </section>`;
+  }
+
+  function keywordEmptyHtml() {
+    return `
+      <section class="empty fade-in">
+        <div class="empty-badge" aria-hidden="true">🔎</div>
+        <h1>Cari video TikTok dengan kata kunci</h1>
+        <p class="lead">Ketik kata kunci untuk mencari video dari seluruh TikTok. Hasil pencarian bisa difilter, diurutkan, dilihat detailnya, lalu diunduh sebagai MP4 atau MP3 — lengkap dengan link download langsung.</p>
+        <div class="steps">
+          <div class="step">
+            <span class="step-num">1</span>
+            <h3>Kata kunci</h3>
+            <p>Masukkan topik, mis. <b>setelan wanita</b>, <b>kucing lucu</b>, atau <b>resep brownies</b>.</p>
+          </div>
+          <div class="step">
+            <span class="step-num">2</span>
+            <h3>Hasil & akun</h3>
+            <p>Muncul daftar video sesuai relevansi TikTok plus akun terkait yang bisa langsung dibuka profilnya.</p>
+          </div>
+          <div class="step">
+            <span class="step-num">3</span>
+            <h3>Unduh</h3>
+            <p>Unduh MP4 (pilih kualitas), MP3 192 kbps hasil ekstraksi audio, cover, atau salin link download langsung.</p>
           </div>
         </div>
         <div class="examples">
           <span>Coba contoh:</span>
-          <button class="chip" type="button" data-action="search-example" data-username="ootdshopnitiw">@ootdshopnitiw</button>
-          <button class="chip" type="button" data-action="search-example" data-username="tiktok">@tiktok</button>
+          <button class="chip" type="button" data-action="search-keyword-example" data-query="setelan wanita">setelan wanita</button>
+          <button class="chip" type="button" data-action="search-keyword-example" data-query="kucing lucu">kucing lucu</button>
+          <button class="chip" type="button" data-action="search-keyword-example" data-query="resep brownies">resep brownies</button>
         </div>
-        <p class="profile-meta" style="justify-content:center;margin-top:22px">Butuh Chrome/Edge terpasang di mesin server · Node.js 22+ · tanpa dependensi npm</p>
+        <p class="profile-meta" style="justify-content:center;margin-top:22px">Pencarian pertama biasanya 10–30 detik · hasil di-cache 5 menit · jika TikTok mengirim respons kosong, server mencoba ulang otomatis</p>
       </section>`;
   }
 
   function loadingHtml() {
+    const label = esc(state.loadingLabel || '');
+    const isKw = state.loadingMode === 'keyword';
     return `
       <section class="state-card fade-in">
         <div class="spinner" aria-hidden="true"></div>
-        <h2>Mengambil data @${esc(state.username || '')}<span class="loading-dots"></span></h2>
-        <p>Membuka Chrome headless, memuat halaman profil, dan menangkap data video dari TikTok.</p>
-        <p class="hint">Proses ini biasanya 10–30 detik untuk permintaan pertama. Jangan tutup halaman ini.</p>
+        <h2>${isKw ? `Mencari video “${label}”` : `Mengambil data @${label}`}<span class="loading-dots"></span></h2>
+        <p>${isKw
+          ? 'Membuka Chrome headless, memuat halaman pencarian TikTok, dan menunggu hasil video. Jika TikTok mengirim respons kosong, server otomatis mencoba ulang.'
+          : 'Membuka Chrome headless, memuat halaman profil, dan menangkap data video dari TikTok.'}</p>
+        <p class="hint">Proses ini biasanya ${isKw ? '10–30' : '7–20'} detik untuk permintaan pertama. Jangan tutup halaman ini.</p>
       </section>`;
   }
 
-  function errorHtml(msg) {
+  function errorHtml(msg, mode) {
+    const isKw = mode === 'keyword';
     return `
       <section class="state-card fade-in">
         <div class="error-icon" aria-hidden="true">⚠️</div>
-        <h2>Gagal mengambil data</h2>
+        <h2>${isKw ? 'Pencarian gagal' : 'Gagal mengambil data'}</h2>
         <p>${esc(msg || 'Terjadi kesalahan yang tidak diketahui.')}</p>
-        <p class="hint">Pastikan username benar, koneksi internet stabil, dan Chrome/Edge terpasang. Jika baru saja berhasil, coba muat ulang.</p>
+        <p class="hint">${isKw
+          ? 'Coba lagi beberapa saat lagi atau gunakan kata kunci lain. Jika sering terkena captcha, tunggu sebentar lalu ulangi.'
+          : 'Pastikan username benar, koneksi internet stabil, dan Chrome/Edge terpasang. Jika baru saja berhasil, coba muat ulang.'}</p>
         <div class="actions">
           <button class="btn primary" type="button" data-action="retry">Coba lagi</button>
           <button class="btn ghost" type="button" data-action="go-home">Kembali</button>
@@ -143,6 +227,7 @@
       </section>`;
   }
 
+  // ------------------------------------------------------------ templates: profile
   function profileHtml(data) {
     const p = data.profile || {};
     const s = p.stats || {};
@@ -161,11 +246,10 @@
     const avatar = p.avatar
       ? `<img class="avatar" src="${esc(imgProxy(p.avatar))}" alt="Avatar @${esc(p.username)}" />`
       : `<div class="avatar placeholder">${esc((p.nickname || p.username || '?').slice(0, 1).toUpperCase())}</div>`;
-    const initial = p.avatar ? '' : '';
 
     return `
       <section class="profile-card fade-in">
-        <div class="avatar-wrap">${avatar}${initial}</div>
+        <div class="avatar-wrap">${avatar}</div>
         <div class="profile-main">
           <div class="profile-head">
             <h1 class="profile-name">${esc(p.nickname || p.username)}</h1>
@@ -196,14 +280,62 @@
       </section>`;
   }
 
-  function gridSectionHtml() {
+  // ------------------------------------------------------------ templates: keyword search
+  function searchHeaderHtml(s) {
+    return `
+      <section class="search-head fade-in">
+        <div class="search-head-icon" aria-hidden="true">🔎</div>
+        <div class="search-head-main">
+          <div class="search-kicker">Hasil pencarian video</div>
+          <h1 class="search-title">“${esc(s.query)}”</h1>
+          <p class="profile-meta">
+            <span>Diambil ${esc(fmtWIB(s.captured_at))}${s.cached ? ' (dari cache)' : ''}</span>
+            <span class="dot">·</span>
+            <span>${s.videos.length} video</span>
+            ${(s.users || []).length ? `<span class="dot">·</span><span>${s.users.length} akun terkait</span>` : ''}
+            <span class="dot">·</span>
+            <span>${Number(s.meta?.pages_loaded) || 1} halaman API</span>
+            ${Number(s.meta?.attempts) > 1 ? `<span class="dot">·</span><span>${Number(s.meta.attempts) - 1}× coba ulang otomatis</span>` : ''}
+          </p>
+        </div>
+        <div class="profile-actions search-head-actions">
+          <button class="btn ghost" type="button" data-action="refresh-search">↻ Muat ulang hasil</button>
+        </div>
+      </section>`;
+  }
+
+  function usersHtml(s) {
+    const users = (s.users || []).slice(0, 8);
+    if (!users.length) return '';
+    return `
+      <section class="users-row fade-in">
+        <div class="section-label" style="margin-top:0">Akun terkait</div>
+        <div class="user-cards">
+          ${users.map((u) => `
+            <button class="user-card" type="button" data-action="open-profile" data-username="${esc(u.username)}" title="Lihat profil @${esc(u.username)}">
+              ${u.avatar
+                ? `<img class="user-avatar" src="${esc(imgProxy(u.avatar))}" alt="" loading="lazy" />`
+                : `<span class="user-avatar placeholder">${esc((u.nickname || u.username || '?').slice(0, 1).toUpperCase())}</span>`}
+              <span class="user-info">
+                <span class="user-name">${esc(u.nickname || u.username)}${u.verified ? '<span class="verified-dot" title="Terverifikasi">✓</span>' : ''}</span>
+                <span class="user-handle">@${esc(u.username)}</span>
+                <span class="user-meta">${esc(fmtCompact(u.followers))} pengikut · ${esc(fmtCompact(u.likes))} suka</span>
+              </span>
+            </button>`).join('')}
+        </div>
+      </section>`;
+  }
+
+  // ------------------------------------------------------------ templates: grid + footer
+  function gridSectionHtml(keyword) {
     return `
       <section class="videos-section fade-in">
         <div class="toolbar">
-          <h2>Video <span class="count" id="video-count">0</span></h2>
+          <h2>${keyword ? 'Video ditemukan' : 'Video'} <span class="count" id="video-count">0</span></h2>
           <div class="toolbar-controls">
             <input id="filter-input" class="input" type="search" placeholder="Filter caption / hashtag…" value="${esc(state.filter)}" aria-label="Filter video" />
             <select id="sort-select" class="select" aria-label="Urutkan video">
+              ${keyword ? `<option value="relevance" ${state.sort === 'relevance' ? 'selected' : ''}>Paling relevan</option>` : ''}
               <option value="newest" ${state.sort === 'newest' ? 'selected' : ''}>Terbaru</option>
               <option value="plays" ${state.sort === 'plays' ? 'selected' : ''}>Pemutaran terbanyak</option>
               <option value="likes" ${state.sort === 'likes' ? 'selected' : ''}>Suka terbanyak</option>
@@ -212,16 +344,22 @@
           </div>
         </div>
         <div id="video-grid" class="video-grid"></div>
-      </section>
+      </section>`;
+  }
+
+  function footerNoteHtml() {
+    return `
       <p class="footer-note">
-        Data diambil langsung dari halaman TikTok melalui Chrome headless. Statistik (pemutaran, suka, komentar) dan stok video dapat berubah kapan saja — ini adalah snapshot saat waktu pengambilan.
-        Gunakan fitur ini secara bijak dan sesuai ketentuan layanan TikTok.
+        Data diambil langsung dari TikTok melalui Chrome headless. Statistik (pemutaran, suka, komentar) dan ketersediaan video dapat berubah kapan saja — ini snapshot saat pengambilan.
+        MP3 diekstrak dari trek audio video menggunakan ffmpeg (192 kbps). Gunakan fitur ini secara bijak dan sesuai ketentuan layanan TikTok.
       </p>`;
   }
 
   function videoCardHtml(v) {
     const cover = coverUrl(v);
     const canDl = hasVideoSource(v);
+    const isKw = state.viewMode === 'keyword';
+    const owner = ownerOf(v);
     const pinned = v.is_pinned ? '<span class="badge-pos top-left pink">📌 Disematkan</span>' : '';
     return `
       <article class="video-card">
@@ -232,6 +370,7 @@
           <span class="cover-stats">▶ ${esc(fmtCompact(v.stats?.plays))}</span>
         </button>
         <div class="card-body">
+          ${isKw && owner ? `<div class="card-author" title="@${esc(owner)}">@${esc(owner)}</div>` : ''}
           <p class="caption" title="${esc(v.desc)}">${esc(v.desc || '(tanpa caption)')}</p>
           <div class="card-meta">
             <span title="${fmtFull(v.stats?.plays)} pemutaran">▶ ${esc(fmtCompact(v.stats?.plays))}</span>
@@ -242,19 +381,43 @@
           <div class="card-actions">
             <button class="btn small" type="button" data-action="open-video" data-id="${esc(v.id)}">Detail</button>
             <button class="btn small primary" type="button" data-action="download-video" data-id="${esc(v.id)}" ${canDl ? '' : 'disabled title="Tidak ada sumber video"'}>⬇ MP4</button>
+            ${canDl
+              ? `<a class="btn small" href="${esc(directUrl(v, 'audio'))}" download data-action="download-mp3" data-id="${esc(v.id)}" title="Download audio MP3">⬇ MP3</a>`
+              : '<button class="btn small" type="button" disabled title="Tidak ada sumber audio">⬇ MP3</button>'}
           </div>
         </div>
       </article>`;
   }
 
   // ------------------------------------------------------------ rendering
+  function updateHeaderMode() {
+    document.querySelectorAll('.mode-btn').forEach((b) => {
+      const on = b.dataset.mode === state.mode;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    searchInput.placeholder = state.mode === 'keyword'
+      ? 'Cari video dengan kata kunci… (mis. setelan wanita)'
+      : 'Cari username atau tempel link profil TikTok…';
+  }
+
   function render() {
+    updateHeaderMode();
     if (state.loading) { view.innerHTML = loadingHtml(); return; }
-    if (state.error) { view.innerHTML = errorHtml(state.error); return; }
-    if (!state.data) { view.innerHTML = emptyHtml(); return; }
-    view.innerHTML = profileHtml(state.data) + gridSectionHtml();
-    bindGridControls();
-    renderGrid();
+    if (state.error) { view.innerHTML = errorHtml(state.error, state.errorMode || state.mode); return; }
+    if (state.viewMode === 'profile' && state.data) {
+      view.innerHTML = profileHtml(state.data) + gridSectionHtml(false) + footerNoteHtml();
+      bindGridControls();
+      renderGrid();
+      return;
+    }
+    if (state.viewMode === 'keyword' && state.search) {
+      view.innerHTML = searchHeaderHtml(state.search) + usersHtml(state.search) + gridSectionHtml(true) + footerNoteHtml();
+      bindGridControls();
+      renderGrid();
+      return;
+    }
+    view.innerHTML = state.mode === 'keyword' ? keywordEmptyHtml() : profileEmptyHtml();
   }
 
   function bindGridControls() {
@@ -265,21 +428,24 @@
   }
 
   function getVisibleVideos() {
-    const videos = state.data?.videos || [];
+    const videos = currentVideos();
     const q = state.filter.trim().toLowerCase();
-    const filtered = !q ? videos : videos.filter((v) => {
+    const isKw = state.viewMode === 'keyword';
+    let list = !q ? videos : videos.filter((v) => {
       if ((v.desc || '').toLowerCase().includes(q)) return true;
       if ((v.hashtags || []).some((h) => (`#${h}`).toLowerCase().includes(q))) return true;
       if ((v.product_hashtags || []).some((h) => (`#${h}`).toLowerCase().includes(q))) return true;
+      if (isKw && (`@${v.author?.username || ''}`).toLowerCase().includes(q)) return true;
       return false;
     });
     const sorters = {
+      relevance: () => 0,
       newest: (a, b) => b.create_time - a.create_time,
       plays: (a, b) => (b.stats?.plays || 0) - (a.stats?.plays || 0),
       likes: (a, b) => (b.stats?.likes || 0) - (a.stats?.likes || 0),
       comments: (a, b) => (b.stats?.comments || 0) - (a.stats?.comments || 0),
     };
-    return filtered.slice().sort(sorters[state.sort] || sorters.newest);
+    return list.slice().sort(sorters[state.sort] || sorters.newest);
   }
 
   function renderGrid() {
@@ -297,11 +463,17 @@
 
   // ------------------------------------------------------------ modal / detail
   function renderModal(v) {
-    const p = state.data?.profile || {};
+    const isKw = state.viewMode === 'keyword';
+    const p = isKw ? null : (state.data?.profile || null);
+    const owner = ownerOf(v) || p?.username || '';
     const s = v.stats || {};
     const sources = Array.isArray(v.sources) ? v.sources : [];
     const canVideo = hasVideoSource(v);
     const cover = coverUrl(v);
+    const inlineSrc = directUrl(v, 'video', { inline: 1 });
+    const audioHref = directUrl(v, 'audio');
+    const mp4BestHref = directUrl(v, 'video', { q: 0 });
+
     const tags = (v.hashtags || []).map((h) => `<button class="tag" type="button" data-action="filter-tag" data-tag="${esc(h)}">#${esc(h)}</button>`).join('');
     const productTags = (v.product_hashtags || []).map((h) => `<span class="tag static">#${esc(h)}</span>`).join('');
     const mentions = (v.mentions || []).map((m) => `<span class="tag mention">@${esc(m)}</span>`).join('');
@@ -330,10 +502,20 @@
       </div>` : '';
 
     const mediaHtml = canVideo
-      ? `<video controls playsinline preload="none" poster="${esc(cover)}" src="/api/download?username=${encodeURIComponent(state.username)}&id=${encodeURIComponent(v.id)}&type=video&inline=1"></video>
-         <p class="media-note">Jika video tidak bisa diputar di browser (codec HEVC), gunakan tombol Download di samping.</p>`
+      ? `<video controls playsinline preload="none" poster="${esc(cover)}" src="${esc(inlineSrc)}"></video>
+         <p class="media-note">Jika video tidak bisa diputar di browser (codec HEVC), gunakan tombol Download di samping. MP3 diekstrak dari video ini.</p>`
       : `${cover ? `<img class="cover-fallback" src="${esc(cover)}" alt="Cover video" />` : ''}
          <p class="media-note">Postingan ini tidak memiliki sumber video (kemungkinan foto). Cover tetap bisa diunduh.</p>`;
+
+    const authorHtml = isKw && (owner || v.author?.nickname) ? `
+      <div class="detail-author">
+        ${v.author?.avatar ? `<img class="detail-author-avatar" src="${esc(imgProxy(v.author.avatar))}" alt="" />` : ''}
+        <div class="detail-author-text">
+          <div class="detail-author-name">${esc(v.author?.nickname || owner)}${v.author?.verified ? '<span class="verified-dot" title="Terverifikasi">✓</span>' : ''}</div>
+          <div class="detail-author-handle">@${esc(owner)}</div>
+        </div>
+        ${owner ? `<button class="btn small ghost" type="button" data-action="open-profile" data-username="${esc(owner)}">Lihat profil</button>` : ''}
+      </div>` : '';
 
     modalRoot.innerHTML = `
       <div class="modal-backdrop" data-action="close-modal">
@@ -341,6 +523,7 @@
           <button class="modal-close" type="button" data-action="close-modal" aria-label="Tutup">✕</button>
           <div class="modal-media">${mediaHtml}</div>
           <div class="modal-info">
+            ${authorHtml}
             <div class="detail-head">
               ${v.is_pinned ? '<span class="badge pink">📌 Disematkan</span>' : ''}
               ${v.is_ad ? '<span class="badge warn">Iklan</span>' : ''}
@@ -362,18 +545,35 @@
               ${v.width && v.height ? `<dt>Resolusi</dt><dd>${esc(v.width)}×${esc(v.height)}${v.ratio ? ` · kualitas ${esc(v.ratio)}` : ''}</dd>` : ''}
               <dt>Musik</dt><dd>${esc(v.music?.title || '-')}${v.music?.author ? ` — ${esc(v.music.author)}` : ''}${v.music?.original ? ' (suara asli)' : ''}</dd>
               ${v.music?.duration != null ? `<dt>Durasi musik</dt><dd>${esc(fmtDur(v.music.duration))}</dd>` : ''}
-              <dt>Author</dt><dd>@${esc(p.username || '')}${p.nickname ? ` (${esc(p.nickname)})` : ''}</dd>
+              <dt>Author</dt><dd>@${esc(owner || '-')}${v.author?.nickname ? ` (${esc(v.author.nickname)})` : (p?.nickname ? ` (${esc(p.nickname)})` : '')}</dd>
               <dt>URL</dt><dd><a href="${esc(v.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">${esc(v.url)}</a></dd>
             </dl>
             ${qualityHtml}
             <div class="detail-actions">
               <button class="btn primary" type="button" data-action="download-video" data-id="${esc(v.id)}" data-modal="1" ${canVideo ? '' : 'disabled'}>⬇ Download Video (MP4)</button>
+              ${canVideo
+                ? `<a class="btn audio" href="${esc(audioHref)}" download data-action="download-mp3" data-id="${esc(v.id)}">🎵 Download MP3 (192 kbps)</a>`
+                : '<button class="btn audio" type="button" disabled>🎵 MP3 tidak tersedia</button>'}
               ${cover ? `<button class="btn ghost" type="button" data-action="download-cover" data-id="${esc(v.id)}">🖼 Cover</button>` : ''}
               <button class="btn ghost" type="button" data-action="download-json" data-id="${esc(v.id)}">🧾 JSON</button>
               <button class="btn ghost" type="button" data-action="copy-json" data-id="${esc(v.id)}">📋 Salin JSON</button>
               <a class="btn ghost" href="${esc(v.url)}" target="_blank" rel="noopener noreferrer">Buka di TikTok ↗</a>
             </div>
-            <p class="detail-note">File diunduh lewat server lokal (URL video TikTok tidak bisa diakses langsung dari browser tanpa referer yang benar). Kualitas default adalah bitrate tertinggi yang tersedia.</p>
+            <div class="link-box">
+              <div class="link-box-title">Link download langsung</div>
+              <div class="link-row">
+                <span class="link-badge audio">MP3</span>
+                <input class="link-input" id="mp3-link-input" readonly value="${esc(canVideo ? absoluteUrl(audioHref) : 'Tidak tersedia untuk postingan ini')}" aria-label="Link download MP3" />
+                <button class="btn small" type="button" data-action="copy-link" data-target="mp3-link-input" ${canVideo ? '' : 'disabled'}>Salin</button>
+              </div>
+              <div class="link-row">
+                <span class="link-badge video">MP4</span>
+                <input class="link-input" id="mp4-link-input" readonly value="${esc(canVideo ? absoluteUrl(mp4BestHref) : 'Tidak tersedia untuk postingan ini')}" aria-label="Link download video MP4" />
+                <button class="btn small" type="button" data-action="copy-link" data-target="mp4-link-input" ${canVideo ? '' : 'disabled'}>Salin</button>
+              </div>
+              <p class="link-hint">Tempel link di browser/IDM untuk mengunduh langsung. Link berlaku selama data video masih tersimpan di server (perkiraan beberapa jam, tergantung masa berlaku URL CDN TikTok).</p>
+            </div>
+            <p class="detail-note">File diunduh lewat server lokal (URL video TikTok tidak bisa diakses langsung dari browser tanpa referer yang benar). MP3 = audio video dikonversi ke 192 kbps memakai ffmpeg. Kualitas video default adalah bitrate tertinggi yang tersedia.</p>
           </div>
         </div>
       </div>`;
@@ -385,18 +585,27 @@
           const input = opt.querySelector('input');
           opt.classList.toggle('selected', !!input?.checked);
         });
+        const checked = list.querySelector('input:checked');
+        const mp4Input = $('#mp4-link-input');
+        if (mp4Input && checked && canVideo && state.activeId) {
+          const vid = currentVideo(state.activeId);
+          if (vid) mp4Input.value = absoluteUrl(directUrl(vid, 'video', { q: checked.value }));
+        }
       });
     }
   }
 
   function openDetail(id, { pushHash = true } = {}) {
-    const v = state.data?.videos?.find((x) => x.id === String(id));
-    if (!v) { toast('Video tidak ditemukan di data profil.', 'error'); return; }
+    const v = currentVideo(id);
+    if (!v) { toast('Video tidak ditemukan di data yang sedang tampil.', 'error'); return; }
     state.activeId = v.id;
     renderModal(v);
     document.body.classList.add('modal-open');
     if (pushHash) {
-      const target = `#/u/${encodeURIComponent(state.username)}/v/${encodeURIComponent(v.id)}`;
+      const base = state.viewMode === 'keyword'
+        ? `#/s/${encodeURIComponent(state.keyword)}`
+        : `#/u/${encodeURIComponent(state.username)}`;
+      const target = `${base}/v/${encodeURIComponent(v.id)}`;
       if (location.hash !== target) location.hash = target;
     }
   }
@@ -408,12 +617,11 @@
   }
 
   function goClose() {
-    if (state.username) {
-      const target = `#/u/${encodeURIComponent(state.username)}`;
-      if (location.hash === target) closeModal(); else location.hash = target;
-    } else {
-      closeModal();
-    }
+    const base = state.viewMode === 'keyword' && state.keyword
+      ? `#/s/${encodeURIComponent(state.keyword)}`
+      : (state.username ? `#/u/${encodeURIComponent(state.username)}` : '');
+    if (base && location.hash !== base) location.hash = base;
+    else closeModal();
   }
 
   function currentQuality() {
@@ -424,8 +632,15 @@
   // ------------------------------------------------------------ network actions
   async function downloadFile(url, btn) {
     if (btn && btn.dataset.busy === '1') return;
+    const isButton = btn && btn.tagName === 'BUTTON';
     const original = btn ? btn.innerHTML : '';
-    if (btn) { btn.dataset.busy = '1'; btn.disabled = true; btn.textContent = 'Mengunduh…'; }
+    if (btn) {
+      btn.dataset.busy = '1';
+      if (isButton) btn.disabled = true;
+      btn.style.pointerEvents = 'none';
+      btn.style.opacity = '0.65';
+      btn.textContent = 'Mengunduh…';
+    }
     try {
       const res = await fetch(url);
       if (!res.ok) {
@@ -454,22 +669,47 @@
     } finally {
       if (btn) {
         btn.dataset.busy = '';
-        btn.disabled = false;
+        if (isButton) btn.disabled = false;
+        btn.style.pointerEvents = '';
+        btn.style.opacity = '';
         btn.innerHTML = original;
       }
     }
   }
 
   function downloadVideo(id, quality, btn) {
-    const params = new URLSearchParams({ username: state.username, id: String(id), type: 'video' });
-    if (quality !== null && quality !== undefined && quality !== '') params.set('q', String(quality));
-    return downloadFile(`/api/download?${params.toString()}`, btn);
+    const v = currentVideo(id);
+    if (!v) { toast('Video tidak ditemukan.', 'error'); return; }
+    const q = quality !== null && quality !== undefined && quality !== '' ? quality : null;
+    return downloadFile(directUrl(v, 'video', q !== null ? { q } : {}), btn);
   }
 
-  async function copyJson(id, btn) {
-    const v = state.data?.videos?.find((x) => x.id === String(id));
+  function downloadCover(id, btn) {
+    const v = currentVideo(id);
     if (!v) return;
-    const text = JSON.stringify({ profile: state.data.profile, video: v, captured_at: state.data.captured_at }, null, 2);
+    return downloadFile(directUrl(v, 'cover'), btn);
+  }
+
+  function downloadJson(id, btn) {
+    const v = currentVideo(id);
+    if (!v) return;
+    return downloadFile(directUrl(v, 'json'), btn);
+  }
+
+  async function copyJson(id) {
+    const v = currentVideo(id);
+    if (!v) return;
+    const isKw = state.viewMode === 'keyword';
+    const payload = {
+      source: {
+        origin: isKw ? 'search' : 'profile',
+        username: ownerOf(v) || null,
+        query: isKw ? state.keyword : null,
+      },
+      profile: isKw ? null : (state.data?.profile || null),
+      video: v,
+    };
+    const text = JSON.stringify(payload, null, 2);
     try {
       await navigator.clipboard.writeText(text);
       toast('JSON video disalin ke clipboard.', 'success');
@@ -478,16 +718,41 @@
     }
   }
 
-  async function search(rawInput, { force = false, pushHash = true } = {}) {
+  async function copyLink(targetId) {
+    const input = document.getElementById(targetId);
+    if (!input || input.disabled) return;
+    try {
+      input.focus();
+      input.select();
+      input.setSelectionRange(0, input.value.length);
+      await navigator.clipboard.writeText(input.value);
+      toast('Link download disalin ke clipboard.', 'success');
+    } catch {
+      try {
+        const ok = document.execCommand('copy');
+        if (ok) toast('Link download disalin ke clipboard.', 'success');
+        else toast('Gagal menyalin otomatis. Salin manual dari kotak link.', 'error');
+      } catch {
+        toast('Gagal menyalin otomatis. Salin manual dari kotak link.', 'error');
+      }
+    }
+  }
+
+  async function searchProfile(rawInput, { force = false, pushHash = true } = {}) {
     const uname = extractUsername(rawInput);
     if (!uname) {
-      toast('Username TikTok tidak valid. Contoh: @ootdshopnitiw atau tempel link profil.', 'error');
+      toast('Username TikTok tidak valid. Contoh: @ootdshopnitiw atau tempel link profil. Untuk mencari topik, pilih mode "Kata Kunci".', 'error');
       return false;
     }
     const seq = ++searchSeq;
+    state.mode = 'profile';
     state.username = uname;
+    state.viewMode = 'profile';
     state.loading = true;
+    state.loadingMode = 'profile';
+    state.loadingLabel = uname;
     state.error = null;
+    state.errorMode = null;
     state.data = null;
     state.filter = '';
     state.sort = 'newest';
@@ -514,45 +779,153 @@
       if (seq !== searchSeq) return false;
       state.loading = false;
       state.error = err?.message || 'Terjadi kesalahan.';
+      state.errorMode = 'profile';
       render();
       return false;
     }
   }
 
+  async function searchKeyword(rawInput, { force = false, pushHash = true } = {}) {
+    const query = normalizeKeywordClient(rawInput);
+    if (!query) {
+      toast('Kata kunci minimal 2 karakter. Contoh: setelan wanita, kucing lucu.', 'error');
+      return false;
+    }
+    const seq = ++searchSeq;
+    state.mode = 'keyword';
+    state.keyword = query;
+    state.viewMode = 'keyword';
+    state.loading = true;
+    state.loadingMode = 'keyword';
+    state.loadingLabel = query;
+    state.error = null;
+    state.errorMode = null;
+    state.search = null;
+    state.filter = '';
+    state.sort = 'relevance';
+    state.activeId = null;
+    closeModal();
+    searchInput.value = query;
+    render();
+    try {
+      const res = await fetch(`/api/search?q=${encodeURIComponent(query)}${force ? '&force=1' : ''}`);
+      let json = null;
+      try { json = await res.json(); } catch {}
+      if (seq !== searchSeq) return false;
+      if (!res.ok || !json || !json.ok) throw new Error(json?.error || `Permintaan gagal (HTTP ${res.status}).`);
+      state.search = json;
+      state.keyword = json.query;
+      state.loading = false;
+      render();
+      if (pushHash) {
+        const target = `#/s/${encodeURIComponent(state.keyword)}`;
+        if (location.hash !== target) location.hash = target;
+      }
+      return true;
+    } catch (err) {
+      if (seq !== searchSeq) return false;
+      state.loading = false;
+      state.error = err?.message || 'Terjadi kesalahan.';
+      state.errorMode = 'keyword';
+      render();
+      return false;
+    }
+  }
+
+  function setMode(mode) {
+    if (mode !== 'keyword' && mode !== 'profile') return;
+    if (state.mode === mode && state.viewMode === mode) { searchInput.focus(); return; }
+    state.mode = mode;
+    searchSeq++;
+    state.loading = false;
+    state.error = null;
+    state.errorMode = null;
+    state.activeId = null;
+    state.filter = '';
+    closeModal();
+    let hash = '';
+    if (mode === 'keyword' && state.search) {
+      state.viewMode = 'keyword';
+      state.sort = 'relevance';
+      hash = `#/s/${encodeURIComponent(state.search.query)}`;
+    } else if (mode === 'profile' && state.data) {
+      state.viewMode = 'profile';
+      state.sort = 'newest';
+      hash = `#/u/${encodeURIComponent(state.data.profile.username)}`;
+    } else {
+      state.viewMode = null;
+    }
+    history.replaceState(null, '', hash || location.pathname);
+    updateHeaderMode();
+    render();
+    searchInput.focus();
+  }
+
   function applyHash() {
     const h = location.hash.replace(/^#\/?/, '');
-    const m = h.match(/^u\/([^/]+)(?:\/v\/([^/]+))?/);
+    const m = h.match(/^([us])\/([^/]+)(?:\/v\/([^/]+))?$/);
     if (!m) return;
-    const uname = decodeURIComponent(m[1]);
-    const vid = m[2] ? decodeURIComponent(m[2]) : null;
-    if (!state.data || state.username.toLowerCase() !== uname.toLowerCase()) {
-      search(uname, { pushHash: false }).then((ok) => { if (ok && vid) openDetail(vid, { pushHash: false }); });
-    } else if (vid) {
-      openDetail(vid, { pushHash: false });
-    } else if (state.activeId) {
-      closeModal();
+    let term; let vid = null;
+    try { term = decodeURIComponent(m[2]); if (m[3]) vid = decodeURIComponent(m[3]); } catch { return; }
+    if (m[1] === 'u') {
+      if (state.viewMode !== 'profile' || !state.data || state.username.toLowerCase() !== term.toLowerCase()) {
+        searchProfile(term, { pushHash: false }).then((ok) => { if (ok && vid) openDetail(vid, { pushHash: false }); });
+      } else if (vid) {
+        openDetail(vid, { pushHash: false });
+      } else if (state.activeId) {
+        closeModal();
+      }
+    } else {
+      if (state.viewMode !== 'keyword' || !state.search || state.search.query.toLowerCase() !== term.toLowerCase()) {
+        searchKeyword(term, { pushHash: false }).then((ok) => { if (ok && vid) openDetail(vid, { pushHash: false }); });
+      } else if (vid) {
+        openDetail(vid, { pushHash: false });
+      } else if (state.activeId) {
+        closeModal();
+      }
     }
   }
 
   // ------------------------------------------------------------ events
   searchForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    search(searchInput.value);
+    if (state.mode === 'keyword') searchKeyword(searchInput.value);
+    else searchProfile(searchInput.value);
+  });
+
+  document.querySelectorAll('.mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => setMode(btn.dataset.mode));
   });
 
   const brand = $('#brand-link');
   if (brand) {
     brand.addEventListener('click', (e) => {
       e.preventDefault();
-      state.data = null; state.error = null; state.loading = false; state.username = ''; state.activeId = null; state.filter = '';
       searchSeq++;
+      state.mode = 'profile';
+      state.viewMode = null;
+      state.data = null;
+      state.search = null;
+      state.username = '';
+      state.keyword = '';
+      state.error = null;
+      state.errorMode = null;
+      state.loading = false;
+      state.activeId = null;
+      state.filter = '';
+      state.sort = 'newest';
+      searchInput.value = '';
       closeModal();
-      if (location.hash) history.replaceState(null, '', location.pathname);
+      history.replaceState(null, '', location.pathname);
+      updateHeaderMode();
       render();
     });
   }
 
-  document.addEventListener('click', (e) => {
+  document.addEventListener('click', async (e) => {
+    const input = e.target.closest('.link-input');
+    if (input) { input.select(); return; }
+
     const el = e.target.closest('[data-action]');
     if (!el) return;
     const action = el.dataset.action;
@@ -563,27 +936,56 @@
     } else if (action === 'open-video') {
       openDetail(el.dataset.id);
     } else if (action === 'search-example') {
+      setMode('profile');
       searchInput.value = el.dataset.username;
-      search(el.dataset.username);
+      searchProfile(el.dataset.username);
+    } else if (action === 'search-keyword-example') {
+      setMode('keyword');
+      searchInput.value = el.dataset.query;
+      searchKeyword(el.dataset.query);
+    } else if (action === 'switch-mode-example') {
+      setMode(el.dataset.mode);
     } else if (action === 'retry') {
-      search(state.username || searchInput.value, { force: true });
+      if ((state.errorMode || state.mode) === 'keyword') searchKeyword(state.keyword || searchInput.value, { force: true });
+      else searchProfile(state.username || searchInput.value, { force: true });
     } else if (action === 'go-home') {
-      state.data = null; state.error = null; state.loading = false; state.username = ''; state.activeId = null;
       searchSeq++;
+      state.viewMode = null;
+      state.data = null;
+      state.search = null;
+      state.loading = false;
+      state.error = null;
+      state.errorMode = null;
+      state.activeId = null;
       closeModal();
-      if (location.hash) history.replaceState(null, '', location.pathname);
+      history.replaceState(null, '', location.pathname);
       render();
     } else if (action === 'refresh') {
-      search(state.username, { force: true });
+      searchProfile(state.username, { force: true });
+    } else if (action === 'refresh-search') {
+      searchKeyword(state.keyword, { force: true });
+    } else if (action === 'open-profile') {
+      const uname = el.dataset.username;
+      closeModal();
+      setMode('profile');
+      searchInput.value = uname;
+      searchProfile(uname);
     } else if (action === 'download-video') {
       const quality = el.dataset.modal === '1' ? currentQuality() : null;
       downloadVideo(el.dataset.id, quality, el);
+    } else if (action === 'download-mp3') {
+      e.preventDefault();
+      const v = currentVideo(el.dataset.id);
+      if (!v) return;
+      downloadFile(el.getAttribute('href') || directUrl(v, 'audio'), el);
     } else if (action === 'download-cover') {
-      downloadFile(`/api/download?username=${encodeURIComponent(state.username)}&id=${encodeURIComponent(el.dataset.id)}&type=cover`, el);
+      downloadCover(el.dataset.id, el);
     } else if (action === 'download-json') {
-      downloadFile(`/api/download?username=${encodeURIComponent(state.username)}&id=${encodeURIComponent(el.dataset.id)}&type=json`, el);
+      downloadJson(el.dataset.id, el);
     } else if (action === 'copy-json') {
-      copyJson(el.dataset.id, el);
+      copyJson(el.dataset.id);
+    } else if (action === 'copy-link') {
+      copyLink(el.dataset.target);
     } else if (action === 'filter-tag') {
       state.filter = `#${el.dataset.tag}`;
       const fi = $('#filter-input');

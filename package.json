@@ -1,8 +1,8 @@
 {
   "name": "tiktok-profile-web",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Web app to search TikTok profiles, inspect video details, and download videos/covers — powered by headless Chrome (CDP) with zero npm dependencies.",
+  "description": "Local web app to search TikTok profiles or videos by keyword, inspect video details, and download MP4/MP3/cover/JSON — powered by headless Chrome (CDP) and ffmpeg, with zero npm dependencies.",
   "type": "module",
   "main": "server.mjs",
   "scripts": {
